@@ -54,8 +54,8 @@ a{color:inherit}
 
 /* Nächste 3 Stunden */
 #soon{margin-top:18px}
-#quarters{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:8px}
-#quarters i{height:34px}#quarters span{grid-column:span 4;font-size:14px;color:var(--soft)}
+#quarters{display:grid;grid-template-columns:repeat(var(--n,12),1fr);gap:2px;margin-top:8px}
+#quarters i{height:34px}#quarters span{grid-column:span 4;white-space:nowrap;font-size:14px;color:var(--soft)}
 .l0{--c:var(--r0)}.l1{--c:var(--r1)}.l2{--c:var(--r2)}.l3{--c:var(--r3)}.l4{--c:var(--r4)}
 :is(.l0,.l1,.l2,.l3,.l4){background:color-mix(in srgb,var(--c) var(--o,100%),var(--r0))} /* je sicherer, desto kräftiger */
 .bar{--c:var(--rain);background:color-mix(in srgb,var(--c) calc(15% + .85*var(--o,100%)),var(--bg))}.bar.s{--c:var(--snow)}
@@ -132,7 +132,7 @@ footer button{min-height:44px;margin-right:18px;text-decoration:underline;text-u
   </section>
   <section id="days"><div class="head"><h2>7 Tage, jede Stunde</h2></div><div id="week"></div>
     <p class="key"><span><b class="l1"></b>unter 0,5 mm</span><span><b class="l2"></b>bis 2,5</span><span><b class="l3"></b>bis 10</span><span><b class="l4"></b>über 10</span><span><b class="sn"></b>Schnee</span><span>Je kräftiger, desto wahrscheinlicher. Summe: im Mittel erwartet.</span></p></section>
-  <footer><span id="stamp"></span><br><button id="install" hidden>Als App installieren</button><button id="reload">Aktualisieren</button><button id="drop">Diesen Ort entfernen</button><br>Daten: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0)</footer>
+  <footer><span id="stamp"></span><br><button id="install" hidden>Als App installieren</button><button id="reload">Aktualisieren</button><button id="drop">Diesen Ort entfernen</button><br>Daten: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Regenradar: Deutscher Wetterdienst über <a href="https://brightsky.dev/">Bright Sky</a></footer>
 </main>
 <script>
 {
@@ -169,26 +169,58 @@ function reduce(d){
     if(v.length>=10)out[h.time[i-1]]=[Math.round(wet.length/v.length*100),wet.length?+(wet.reduce((a,b)=>a+b,0)/wet.length).toFixed(2):0]}
   return out;
 }
+// Regenradar des DWD, alle 5 Minuten, Raster 1 km. Liefert die Messung der letzten Stunden und rechnet 2 Stunden voraus, wohin der Regen zieht.
+// Weil der Regen nicht exakt so zieht, zählt für das Risiko die Umgebung mit: jetzt 1 km, in einer Stunde 7 km, in zwei Stunden 13 km.
+//   five = je 5 Minuten [Beginn, Risiko %, mm falls Regen], hour = je Stunde [Risiko %, mm falls Regen, Gewicht gegenüber dem Modell]
+//   past = gemessene Summe je voller Stunde, got = in der laufenden Stunde schon gemessen
+function radarParts(near,day,now){
+  const fr=near.radar.map(f=>({end:Date.parse(f.timestamp)/1000,g:f.precipitation_5,seen:Date.parse(f.timestamp)===Date.parse(f.source.split('::').at(-1))}));
+  const base=Math.max(...fr.filter(f=>f.seen).map(f=>f.end)), X=near.latlon_position.x, Y=near.latlon_position.y, next=fr.filter(f=>f.end>now), out={at:now,base,five:[],hour:{},past:{},got:0};
+  const around=lead=>{const R=1+Math.max(0,lead)/600,c=[];fr[0].g.forEach((row,y)=>row.forEach((_,x)=>{if(Math.hypot(x-X,y-Y)<=R)c.push([y,x])}));return c};
+  const rate=(v,min)=>{const w=v.filter(x=>x>=min);return[Math.round(w.length/v.length*100),w.length?+(w.reduce((a,b)=>a+b,0)/w.length/100).toFixed(3):0]};
+  for(const f of next)out.five.push([f.end-300,...rate(around(f.end-now).map(([y,x])=>f.g[y][x]),1)]);
+  const cur=Math.floor(now/H)*H, end=next.at(-1)?.end??0;
+  for(let h=cur;h+H<=end;h+=H){const part=next.filter(f=>f.end>h&&f.end<=h+H);if(!part.length)continue;
+    const lead=(part[0].end+part.at(-1).end)/2-now;
+    out.hour[h]=[...rate(around(lead).map(([y,x])=>part.reduce((n,f)=>n+f.g[y][x],0)),10),lead<=H?1:Math.max(.5,1-(lead-H)/H/2)]}
+  const n={},sum={};
+  for(const f of day.radar){const t=Date.parse(f.timestamp)/1000;if(t>now)continue;const h=Math.floor((t-1)/H)*H;n[h]=(n[h]||0)+1;sum[h]=(sum[h]||0)+f.precipitation_5[0][0]/100}
+  for(const h in n)if(n[h]===12&&+h+H<=now)out.past[h]=+sum[h].toFixed(2);
+  out.got=+(sum[cur]||0).toFixed(2);
+  return out;
+}
 function parse(e,now){
+  const rad=e.radar&&now-e.radar.base<1500?e.radar:null;
   const h=e.d.hourly, m=e.d.minutely_15, hours=[], quarters=[];
   for(let i=0;i<h.time.length-1;i++){
     const t=h.time[i], temp=h.temperature_2m[i], main=h.precipitation[i+1]??0, x={t,temp,wind:h.wind_speed_10m[i],p:null,mm:main,avg:main,snow:main>=.05?(h.snowfall[i+1]??0)>0:temp<=.5};
+    const seen=e.radar?.past[t]; if(seen!=null&&t+H<=now){x.mm=x.avg=seen;x.seen=true;if(main<.05)x.snow=temp<=.5}
     if(t+H>now){
       const n=e.ens?.v[t];
       if(n){x.p=n[0];x.mm=n[1];x.avg=n[0]/100*n[1];x.sure=x.p>=50}
       else{x.p=h.precipitation_probability[i+1];x.sure=main>=.1;if(main<.05&&x.p>0)x.mm=null} // noch keine Mengen geladen
     }
+    const k=rad?.hour[t];
+    if(k&&t+H>now){const w=x.mm===null?1:k[2],a=w*k[0]*k[1]+(1-w)*(x.p??0)*(x.mm??0),b=w*k[0]+(1-w)*(x.p??0);x.p=Math.round(b);x.mm=x.p?a/b:0;x.avg=a/100;x.sure=x.p>=50;x.radar=true}
+    if(rad&&t<=now&&t+H>now)x.got=rad.got;
     hours.push(x);
   }
-  if(m)for(let i=0;i<m.time.length-1;i++)if(m.precipitation[i+1]!=null)quarters.push({t:m.time[i],mm:m.precipitation[i+1]});
-  return{hours,quarters};
+  if(m)for(let i=0;i<m.time.length-1;i++)if(m.precipitation[i+1]!=null)quarters.push({t:m.time[i],mm:m.precipitation[i+1],len:900,on:m.precipitation[i+1]>=.1});
+  const five=(rad?.five||[]).filter(f=>f[0]+300>now).map(([t,p,mm])=>({t,p,mm,len:300,on:p>=50&&mm>=.01})), till=five.length?five.at(-1).t+300:0;
+  return{hours,five,quarters:five.concat(quarters.filter(q=>q.t>=till)),plain:quarters};
 }
 // Nächster Abschnitt, in dem Regen wahrscheinlicher ist als trocken. Beginn und Ende möglichst auf die Viertelstunde.
 function spell(hours,quarters,now){
+  // Das Radar sieht gerade Regen: bis wann? Pausen bis 10 Minuten zählen nicht als Ende.
+  if(quarters[0]?.len===300&&quarters[0].on){
+    let z=0; for(let i=1;i<quarters.length&&quarters[i].t-quarters[z].t-quarters[z].len<=600;i++)if(quarters[i].on)z=i;
+    const to=quarters[z].t+quarters[z].len, h=hours.find(x=>x.t<to&&x.t+H>=to), nx=hours.find(x=>x.t===h?.t+H);
+    if(!(to>=h?.t+H&&nx?.sure)&&!(quarters[z+1]===undefined)){const part=quarters.slice(0,z+1);return{from:now,to,mm:part.reduce((n,q)=>n+(q.p??100)/100*q.mm,0),snow:!!h?.snow}}
+  }
   const s=hours.filter(x=>x.t+H>now), a=s.findIndex(x=>x.sure); if(a<0)return null;
   let b=a; while(s[b+1]?.sure)b++;
-  const part=s.slice(a,b+1), wet=x=>quarters.filter(q=>q.mm>=.1&&q.t>=x.t&&q.t<x.t+H), first=wet(s[a])[0], end=wet(s[b]).at(-1);
-  return{from:s[a].t<=now&&!(first&&first.t>now)?s[a].t:first?first.t:s[a].t,to:end?end.t+900:s[b].t+H,mm:part.reduce((n,x)=>n+x.avg,0),snow:part.filter(x=>x.snow).length*2>part.length};
+  const part=s.slice(a,b+1), wet=x=>quarters.filter(q=>q.on&&q.t>=x.t&&q.t<x.t+H), first=wet(s[a])[0], end=wet(s[b]).at(-1);
+  return{from:s[a].t<=now&&!(first&&first.t>now)?s[a].t:first?first.t:s[a].t,to:end?end.t+end.len:s[b].t+H,mm:part.reduce((n,x)=>n+x.avg,0),snow:part.filter(x=>x.snow).length*2>part.length};
 }
 
 function tabs(){
@@ -204,20 +236,24 @@ function draw(){
   $('say').textContent=p.name;$('then').textContent='';
   if(!e)return;
   zone(e.d.timezone);
-  const {hours,quarters}=parse(e,now), list=hours.filter(x=>x.t+H>now);
+  const {hours,five,quarters,plain}=parse(e,now), some=v=>v<.05?'weniger als 0,1 mm':`etwa ${de(v)} mm`, list=hours.filter(x=>x.t+H>now);
   if(!list.length)return;
   const s=spell(hours,quarters,now), word=s?.snow?'Schnee':'Regen';
   if(!s){$('say').textContent='Trocken';$('then').textContent='In den nächsten 7 Tagen ist zu keiner Stunde Regen wahrscheinlich.'}
-  else if(s.from<=now){$('say').textContent=`${word} bis ${when(s.to,now)}`;$('then').textContent=`Bis dahin fallen noch etwa ${de(s.mm)} mm.`}
-  else{$('say').textContent=`Trocken bis ${when(s.from,now)}`;$('then').textContent=`Dann ${word} bis ${when(s.to,now)}, zusammen etwa ${de(s.mm)} mm.`}
+  else if(s.from<=now){$('say').textContent=`${word} bis ${when(s.to,now)}`;$('then').textContent=`Bis dahin ${s.mm<.05?'fallen':'fallen noch'} ${some(s.mm)}.`}
+  else{$('say').textContent=`Trocken bis ${when(s.from,now)}`;$('then').textContent=`Dann ${word} bis ${when(s.to,now)}, zusammen ${some(s.mm)}.`}
   const before=list.filter(x=>(!s||x.t+H<=s.from)&&x.p!=null).sort((a,b)=>b.p-a.p)[0];
   if((!s||s.from>now)&&before?.p>=30)$('then').textContent+=` Höchstes Risiko ${s?'davor':''}: ${before.p} % (${when(before.t,now)}).`.replace('  ',' ').replace(' :',':');
   const c=now-e.at<H?e.d.current:null;
   $('now').textContent=c?`${deg(c.temperature_2m)}, gefühlt ${deg(c.apparent_temperature)}`:deg(list[0].temp);
 
-  const q=quarters.filter(x=>x.t+900>now).slice(0,12);
-  $('soon').hidden=q.length<12;
-  if(q.length===12){
+  const q=five.length>=18?five.slice(0,24):plain.filter(x=>x.t+900>now).slice(0,12), rd=q[0]?.len===300;
+  $('soon').hidden=q.length<12;$('soon').querySelector('h2').textContent=rd?'Regenradar, nächste 2 Stunden':'Nächste 3 Stunden';$('quarters').style.setProperty('--n',q.length);
+  if(rd){
+    const info=x=>`${at('hm',x.t)}: ${x.p?`${x.p} % Risiko, ${x.mm*12<2.5?'leichter':x.mm*12<10?'mäßiger':'starker'} ${list[0].snow?'Schnee':'Regen'}`:'trocken'}`;
+    $('quarters').innerHTML=q.map(x=>`<i class="l${level(x.mm*12)}" style="--o:${x.p}%" title="${info(x)}"></i>`).join('')+q.filter((_,i)=>i%6===0).map(x=>`<span style="grid-column:span 6">${at('hm',x.t)}</span>`).join('');
+    $('quarters').setAttribute('aria-label',q.map(info).join(', '));
+  }else if(q.length===12){
     const of=x=>hours.find(h=>h.t<=x.t&&h.t+H>x.t), info=x=>{const h=of(x);return`${at('hm',x.t)}: ${h.p??0} % Risiko`};
     $('quarters').innerHTML=q.map(x=>{const h=of(x);return`<i class="l${level(x.mm>=.05?x.mm*4:h.mm??.1)}" style="--o:${h.p??100}%" title="${info(x)}"></i>`}).join('')+[0,4,8].map(i=>`<span>${at('hm',q[i].t)}</span>`).join('');
     $('quarters').setAttribute('aria-label',q.map(info).join(', '));
@@ -242,7 +278,7 @@ function draw(){
 // Am Computer passt ein ganzer Tag in die Liste: dort immer ab 0 Uhr zeigen, am Handy ab der gewählten Stunde.
 const scrollToHour=t=>{const c=$('hours').querySelector(`[data-t="${t}"]`);if(!c)return;let e=c;if(matchMedia('(min-width:860px)').matches)while(e.previousElementSibling&&!e.previousElementSibling.classList.contains('daymark'))e=e.previousElementSibling;$('hours').scrollTop=e.offsetTop-32};
 const jump=t=>{show(t);scrollToHour(t);const y=$('list').getBoundingClientRect().top;if(y<0||y>innerHeight*.6)$('list').scrollIntoView({block:'start'})};
-const text=(x,now)=>{const w=x.snow?'Schnee':'Regen';return`${when(x.t,now)} bis ${at('hm',x.t+H)}: ${x.p==null?(x.mm>=.05?de(x.mm)+' mm '+w+' gefallen':'war trocken'):x.mm===null?`${x.p} % Risiko`:x.mm>=.05?`${x.p} % Risiko, dann etwa ${de(x.mm)} mm ${w}`:'trocken'}. ${deg(x.temp)}, Wind ${Math.round(x.wind??0)} km/h`};
+const text=(x,now)=>{const w=x.snow?'Schnee':'Regen';return`${when(x.t,now)} bis ${at('hm',x.t+H)}: ${x.p==null?(x.mm>=.05?de(x.mm)+' mm '+w+(x.seen?' gemessen':' laut Modell gefallen'):x.seen?'trocken gemessen':'laut Modell trocken'):x.mm===null?`${x.p} % Risiko`:x.mm>=.05?`${x.p} % Risiko, dann etwa ${de(x.mm)} mm ${w}`:'trocken'}${x.got>=.05?`, bisher ${de(x.got)} mm gemessen`:''}. ${deg(x.temp)}, Wind ${Math.round(x.wind??0)} km/h`};
 function pick(x,now=sec()){picked=x.t;$('detail').textContent=text(x,now);for(const b of $('hours').querySelectorAll('button'))b.setAttribute('aria-pressed',+b.dataset.t===x.t)}
 function show(t){const p=place(),x=parse(S.data[p.id],sec()).hours.find(x=>x.t===t);if(x)pick(x)}
 
@@ -253,17 +289,25 @@ async function amounts(p){
   try{const v=reduce(await get(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${p.lat}&longitude=${p.lon}&hourly=precipitation&models=icon_seamless&forecast_days=8&timezone=auto&timeformat=unixtime`));
     if(!S.data[p.id]||!Object.keys(v).length)return;S.data[p.id].ens={at:sec(),v};save();if(place()===p)draw()}catch{}
 }
+// Außerhalb des Radargebiets (Deutschland und Rand) antwortet der Dienst mit einem Fehler, dann bleibt es beim Modell.
+async function radar(p,force){
+  const e=S.data[p.id],k='r'+p.id; if(!e||!force&&(e.radar&&sec()-e.radar.at<290||asked[k]&&sec()-asked[k]<55))return; asked[k]=sec();
+  try{const n=sec(),iso=t=>new Date(t*1000).toISOString().slice(0,19)+'Z',url=(d,a,b)=>`https://api.brightsky.dev/radar?lat=${p.lat}&lon=${p.lon}&distance=${d}&format=plain&date=${iso(a)}&last_date=${iso(b)}`;
+    const [near,day]=await Promise.all([get(url(14000,n-900,n+7800)),get(url(0,n-7*H,n))]), v=radarParts(near,day,n), old=S.data[p.id]?.radar?.past||{};
+    if(!S.data[p.id])return; for(const h in old)if(!(h in v.past)&&n-h<30*H)v.past[h]=old[h];
+    S.data[p.id].radar=v;save();if(place()===p)draw()}catch{}
+}
 const asked={};
 async function load(force){
   const p=place(); if(!p)return;
-  const e=S.data[p.id]; if(!force&&e&&sec()-e.at<FRESH)return amounts(p);
+  const e=S.data[p.id]; if(!force&&e&&sec()-e.at<FRESH)return amounts(p),radar(p);
   const me=++run; $('note').textContent=e?'':'Lädt …';
   try{
     const d=await get(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&current=temperature_2m,apparent_temperature,wind_speed_10m&minutely_15=precipitation,snowfall&forecast_minutely_15=96&hourly=temperature_2m,precipitation,precipitation_probability,snowfall,wind_speed_10m&forecast_days=8&timezone=auto&timeformat=unixtime`);
     if(!S.places.includes(p))return;
-    S.data[p.id]={at:sec(),d,ens:S.data[p.id]?.ens};save();
+    S.data[p.id]={at:sec(),d,ens:S.data[p.id]?.ens,radar:S.data[p.id]?.radar};save();
     if(me===run){$('note').textContent='';draw()}
-    amounts(p);
+    amounts(p);radar(p,force);
   }catch{if(me===run)$('note').textContent=(e?'Aktualisieren ging nicht, du siehst den letzten Stand. ':'Keine Wetterdaten erreichbar. ')+'Prüfe die Internetverbindung. In einer Chat-Vorschau sind Live-Daten gesperrt: öffne die Datei direkt im Browser.'}
 }
 function go(id){S.cur=id;picked=null;adding=false;run++;$('note').textContent='';save();draw();load()}
