@@ -6,7 +6,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
 <meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme:dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/180.png">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Wetter">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cpath d='M6 7h9v5H6zM6 13.500h20v5H6zM6 20h13v5H6z' fill='%235b98ff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
@@ -94,6 +97,7 @@ h2{font-size:17px;font-weight:800}
 .key{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px;font-size:13px;color:var(--soft)}.key b{display:inline-block;width:16px;height:11px;margin-right:5px}
 
 footer{padding:18px 0 24px;font-size:14px;color:var(--soft)}
+#install{font-weight:800;color:var(--ink)}
 footer button{min-height:44px;margin-right:18px;text-decoration:underline;text-underline-offset:3px}
 
 @media(max-width:859px){.r{grid-template-columns:30px 34px 50px minmax(0,1fr)}}
@@ -128,7 +132,7 @@ footer button{min-height:44px;margin-right:18px;text-decoration:underline;text-u
   </section>
   <section id="days"><div class="head"><h2>7 Tage, jede Stunde</h2></div><div id="week"></div>
     <p class="key"><span><b class="l1"></b>unter 0,5 mm</span><span><b class="l2"></b>bis 2,5</span><span><b class="l3"></b>bis 10</span><span><b class="l4"></b>über 10</span><span><b class="sn"></b>Schnee</span><span>Je kräftiger, desto wahrscheinlicher. Summe: im Mittel erwartet.</span></p></section>
-  <footer><span id="stamp"></span><br><button id="reload">Aktualisieren</button><button id="drop">Diesen Ort entfernen</button><br>Daten: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0)</footer>
+  <footer><span id="stamp"></span><br><button id="install" hidden>Als App installieren</button><button id="reload">Aktualisieren</button><button id="drop">Diesen Ort entfernen</button><br>Daten: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0)</footer>
 </main>
 <script>
 {
@@ -290,9 +294,15 @@ let seen=0;
 async function update(){
   if(!location.protocol.startsWith('http')||adding||sec()-seen<FRESH)return;seen=sec();
   try{const v=(await fetch(location.pathname,{method:'HEAD',cache:'no-cache'})).headers.get('last-modified');
-    if(v&&Date.parse(v)>Date.parse(document.lastModified)+1000&&!adding&&sessionStorage.getItem('version')!==v){sessionStorage.setItem('version',v);location.reload()}}catch{}
+    if(v&&Date.parse(v)>Date.parse(document.lastModified)+1000&&!adding&&sessionStorage.getItem('version')!==v){sessionStorage.setItem('version',v);if(self.caches)await(await caches.open('wetter-app')).put('./',await fetch('./',{cache:'no-cache'}));location.reload()}}catch{}
 }
 const wake=()=>{if(!document.hidden){if(place())draw();load();update()}};
+// Installieren: Chrome und Edge melden, wenn es geht, dann erscheint der Knopf.
+let ask=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('install').hidden=false});
+addEventListener('appinstalled',()=>{ask=null;$('install').hidden=true});
+$('install').addEventListener('click',async()=>{if(!ask)return;const a=ask;ask=null;$('install').hidden=true;a.prompt();await a.userChoice});
+if(location.protocol.startsWith('http')&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 document.addEventListener('visibilitychange',wake);setInterval(wake,60000);
 if(S.places.length)save();
 else if(location.protocol==='file:'&&!history.state)try{history.replaceState({again:1},'');location.reload()}catch{} // einmal neu lesen, siehe save
