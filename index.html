@@ -62,7 +62,7 @@ h2{font-size:17px;font-weight:800}
 #detail{min-height:2.8em;font-size:15px}
 #hours{height:calc(var(--row)*12.5);overflow-y:auto;scrollbar-width:thin;border-bottom:3px solid var(--ink);position:relative}
 #back{min-height:44px;text-decoration:underline;text-underline-offset:3px}
-.r{width:100%;text-align:left;display:grid;grid-template-columns:34px 40px minmax(0,1fr) 46px;align-items:center;height:var(--row);border-top:1px solid var(--line)}
+.r{width:100%;padding:0 6px;text-align:left;display:grid;grid-template-columns:34px 40px minmax(0,1fr) 46px;align-items:center;height:var(--row);border-top:1px solid var(--line)}
 .r>b{font-size:17px;font-weight:800}.r .c,.r .p{font-size:15px;color:var(--soft)}.r .p{text-align:right}
 .track{position:relative;display:flex;align-items:center;gap:8px;height:100%;font-size:15px;font-weight:600;white-space:nowrap}
 .track span:not(.bar){background:var(--bg);padding-right:4px}
@@ -75,13 +75,13 @@ h2{font-size:17px;font-weight:800}
 #hours .r:hover{background:var(--r0)}#hours .r[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 #hours .r[aria-pressed=true] :is(.c,.p,.dry){color:inherit}#hours .r[aria-pressed=true] .bar{background:light-dark(#5b98ff,#0a4fe0)}#hours .r[aria-pressed=true] .bar.s{background:light-dark(#d79bff,#8a2fb0)}
 #hours .r:is(:hover,[aria-pressed=true]) .track span:not(.bar){background:none}
-.daymark{position:sticky;top:0;z-index:1;height:32px;line-height:32px;font-size:15px;font-weight:800;background:var(--bg);border-top:3px solid var(--ink)}
+.daymark{padding-left:6px;position:sticky;top:0;z-index:1;height:32px;line-height:32px;font-size:15px;font-weight:800;background:var(--bg);border-top:3px solid var(--ink)}
 
 /* 7 Tage, jede Stunde */
 #week{margin-top:8px}
 #week>*{display:grid;grid-template-columns:30px minmax(0,1fr) 62px 60px;gap:8px;align-items:center;width:100%;text-align:left;border-top:1px solid var(--line)}
 #week>:first-child{border:0;border-bottom:3px solid var(--ink);font-size:13px;color:var(--soft)}#week>:nth-child(2){border-top:0}
-#week button{height:46px}#week button:hover{background:var(--r0)}
+#week button{height:46px}#week button:hover b{text-decoration:underline;text-underline-offset:3px}
 #week button>b{font-size:16px;font-weight:800}
 #week .d{display:grid;grid-template-columns:repeat(24,1fr);gap:1px;height:30px}
 #week .d i{position:relative;grid-row:1}#week .d .past{opacity:.4}
@@ -248,11 +248,18 @@ $('week').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)
 $('back').addEventListener('click',()=>{const b=$('hours').querySelector('button');if(b)jump(+b.dataset.t)});
 $('reload').addEventListener('click',()=>load(true));
 $('drop').addEventListener('click',()=>{delete S.data[S.cur];S.places=S.places.filter(p=>p.id!==S.cur);S.cur=S.places[0]?.id??null;S.cur?go(S.cur):(save(),draw())});
-const wake=()=>{if(!document.hidden){if(place())draw();load()}};
+// Über eine Webadresse geöffnet: alle 10 Minuten nach einer neuen App-Version sehen und sie übernehmen.
+let seen=0;
+async function update(){
+  if(!location.protocol.startsWith('http')||adding||sec()-seen<FRESH)return;seen=sec();
+  try{const v=(await fetch(location.pathname,{method:'HEAD',cache:'no-cache'})).headers.get('last-modified');
+    if(v&&Date.parse(v)>Date.parse(document.lastModified)+1000&&!adding&&sessionStorage.getItem('version')!==v){sessionStorage.setItem('version',v);location.reload()}}catch{}
+}
+const wake=()=>{if(!document.hidden){if(place())draw();load();update()}};
 document.addEventListener('visibilitychange',wake);setInterval(wake,60000);
 if(S.places.length)save();
 else if(location.protocol==='file:'&&!history.state)try{history.replaceState({again:1},'');location.reload()}catch{} // einmal neu lesen, siehe save
-draw();load();
+draw();load();update();
 }
 </script>
 <!-- Schrift Archivo, fest eingebaut, damit nichts nachgeladen wird. (c) 2020 The Archivo Project Authors, SIL Open Font License 1.1, https://openfontlicense.org -->
