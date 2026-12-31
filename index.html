@@ -75,6 +75,8 @@ h2{font-size:17px;font-weight:800}
 #hours .r:hover{background:var(--r0)}#hours .r[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 #hours .r[aria-pressed=true] :is(.c,.p,.dry){color:inherit}#hours .r[aria-pressed=true] .bar{background:light-dark(#5b98ff,#0a4fe0)}#hours .r[aria-pressed=true] .bar.s{background:light-dark(#d79bff,#8a2fb0)}
 #hours .r:is(:hover,[aria-pressed=true]) .track span:not(.bar){background:none}
+#hours .now{border-top:3px solid var(--ink)}
+#hours .past:not([aria-pressed=true]) :is(b,.c,.p,.track span:not(.bar)){color:var(--soft)}#hours .past:not([aria-pressed=true]) .bar{opacity:.4}
 .daymark{padding-left:6px;position:sticky;top:0;z-index:1;height:32px;line-height:32px;font-size:15px;font-weight:800;background:var(--bg);border-top:3px solid var(--ink)}
 
 /* 7 Tage, jede Stunde */
@@ -95,6 +97,7 @@ footer button{min-height:44px;margin-right:18px;text-decoration:underline;text-u
 
 /* Computer: Stunden links, Übersicht rechts */
 @media(min-width:860px){
+  :root{--row:clamp(25px,calc((100vh - 330px)/24),34px)}#hours{height:calc(var(--row)*24 + 35px)}#hours .r>b{font-size:16px}
   body{max-width:1120px;padding-top:24px}#say{font-size:56px;margin-top:24px}#then{font-size:18px}
   #main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto 1fr;column-gap:48px;align-items:start}
   #list{grid-column:1;grid-row:1/4}#soon,#days,footer{grid-column:2}#detail{min-height:1.4em}#soon h2{line-height:44px}#soon{margin-top:12px}#quarters{margin-top:0}}
@@ -132,7 +135,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const de=(n,d=1)=>n.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
 const deg=n=>n==null?'–':(Math.round(n)||0)+'°';
 const sec=()=>Date.now()/1000;
-let S={places:[],cur:null,data:{}}, run=0, picked=null, adding=false;
+let S={places:[],cur:null,data:{}}, run=0, picked=null, nowT=null, adding=false;
 try{const o=JSON.parse(localStorage.getItem(KEY))||history.state;if(o&&Array.isArray(o.places))S=o}catch{}
 // Als lokale Datei liest Chrome localStorage beim Neuladen manchmal leer: deshalb zusätzlich in history.state.
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}try{history.replaceState(S,'')}catch{}};
@@ -169,6 +172,7 @@ function tabs(){
   $('finder').hidden=!!S.places.length&&!adding;
 }
 function draw(){
+  const old=$('hours').scrollTop; // vor dem Ausblenden merken, sonst ist sie 0
   tabs();
   const p=place(), e=p&&S.data[p.id], now=sec();
   $('main').hidden=true;$('now').textContent='';
@@ -194,9 +198,10 @@ function draw(){
     $('quarters').setAttribute('aria-label',q.map(x=>`${at('hm',x.t)} ${de(x.mm)} mm`).join(', '));
   }
   // Alle Stunden der 7 Tage, ab jetzt
-  const old=$('hours').scrollTop, last=at('key',now+6*24*H), end=list.findLastIndex(x=>at('key',x.t)===last), all=end<0?list:list.slice(0,end+1);
-  $('hours').innerHTML=all.map((x,i)=>`${!i||at('key',x.t)!==at('key',all[i-1].t)?`<div class="daymark">${i?at('full',x.t):'Heute'}</div>`:''}<button class="r" data-t="${x.t}" aria-pressed="false" aria-label="${esc(text(x,now))}"><b>${hour(x.t)}</b><span class="c">${deg(x.temp)}</span><span class="track">${x.mm>=.05?`<span class="bar${x.snow?' s':''}" style="--v:${high(x.mm)/100}"></span><span>${de(x.mm)} mm</span>`:'<span class="dry">0 mm</span>'}</span><span class="p">${x.p!=null?x.p+' %':''}</span></button>`).join('');
-  $('hours').scrollTop=old;
+  const cur=list[0].t, today=at('key',now), last=at('key',now+6*24*H), from=hours.filter(x=>x.t+H>now||at('key',x.t)===today), end=from.findLastIndex(x=>at('key',x.t)===last), all=end<0?from:from.slice(0,end+1);
+  const start=picked===null, moved=picked!==null&&picked===nowT&&cur!==nowT; // Auswahl steht auf „jetzt“: mit der Uhr weiterwandern
+  if(start||moved)picked=cur;nowT=cur;
+  $('hours').innerHTML=all.map((x,i)=>`${!i||at('key',x.t)!==at('key',all[i-1].t)?`<div class="daymark">${i?at('full',x.t):'Heute'}</div>`:''}<button class="r${x.t<cur?' past':x.t===cur?' now':''}" data-t="${x.t}" aria-pressed="false" aria-label="${esc(text(x,now))}"><b>${hour(x.t)}</b><span class="c">${deg(x.temp)}</span><span class="track">${x.mm>=.05?`<span class="bar${x.snow?' s':''}" style="--v:${high(x.mm)/100}"></span><span>${de(x.mm)} mm</span>`:'<span class="dry">0 mm</span>'}</span><span class="p">${x.p!=null?x.p+' %':''}</span></button>`).join('');
   pick(all.find(x=>x.t===picked)||list[0],now);
 
   const days=new Map();for(const x of hours){const k=at('key',x.t);days.has(k)?days.get(k).push(x):days.set(k,[x])}
@@ -207,8 +212,11 @@ function draw(){
     return`<button data-t="${rest[0].t}" aria-label="${at('long',a[0].t)}: ${rain} mm"><b>${at('wd',a[0].t)}</b><span class="d">${a.map(x=>`<i class="l${level(x.mm)}${x.snow&&x.mm>=.05?' s':''}${x.t+H<=now?' past':''}" style="grid-column:${hour(x.t)+1}" title="${hour(x.t)} Uhr: ${de(x.mm)} mm"></i>`).join('')}</span><span class="m">${rain}</span><span class="t">${T.length?deg(Math.max(...T))+' '+deg(Math.min(...T)):''}</span></button>`}).join('');
   $('stamp').textContent='Stand: '+new Date(e.at*1000).toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'});
   $('main').hidden=false;
+  if(start||moved)scrollToHour(cur);else $('hours').scrollTop=old;
 }
-const jump=t=>{const c=$('hours').querySelector(`[data-t="${t}"]`);if(!c)return;show(t);$('hours').scrollTop=c.offsetTop-32;const y=$('list').getBoundingClientRect().top;if(y<0||y>innerHeight*.6)$('list').scrollIntoView({block:'start'})};
+// Am Computer passt ein ganzer Tag in die Liste: dort immer ab 0 Uhr zeigen, am Handy ab der gewählten Stunde.
+const scrollToHour=t=>{const c=$('hours').querySelector(`[data-t="${t}"]`);if(!c)return;let e=c;if(matchMedia('(min-width:860px)').matches)while(e.previousElementSibling&&!e.previousElementSibling.classList.contains('daymark'))e=e.previousElementSibling;$('hours').scrollTop=e.offsetTop-32};
+const jump=t=>{show(t);scrollToHour(t);const y=$('list').getBoundingClientRect().top;if(y<0||y>innerHeight*.6)$('list').scrollIntoView({block:'start'})};
 const text=(x,now)=>`${when(x.t,now)} bis ${at('hm',x.t+H)}: ${x.mm>=.05?de(x.mm)+' mm '+(x.snow?'Schnee':'Regen'):'0 mm'}${x.p!=null?`, Risiko ${x.p} %`:''}, ${deg(x.temp)}, Wind ${Math.round(x.wind??0)} km/h`;
 function pick(x,now=sec()){picked=x.t;$('detail').textContent=text(x,now);for(const b of $('hours').querySelectorAll('button'))b.setAttribute('aria-pressed',+b.dataset.t===x.t)}
 function show(t){const p=place(),x=parse(S.data[p.id].d).hours.find(x=>x.t===t);if(x)pick(x)}
@@ -225,7 +233,7 @@ async function load(force){
     if(me===run){$('note').textContent='';draw()}
   }catch{if(me===run)$('note').textContent=(e?'Aktualisieren ging nicht, du siehst den letzten Stand. ':'Keine Wetterdaten erreichbar. ')+'Prüfe die Internetverbindung. In einer Chat-Vorschau sind Live-Daten gesperrt: öffne die Datei direkt im Browser.'}
 }
-function go(id){S.cur=id;picked=null;adding=false;run++;$('note').textContent='';save();draw();$('hours').scrollTop=0;load()}
+function go(id){S.cur=id;picked=null;adding=false;run++;$('note').textContent='';save();draw();load()}
 function put(p){const i=S.places.findIndex(x=>x.id===p.id);if(i<0)S.places.push(p);else{S.places[i]=p;delete S.data[p.id]}$('q').value='';$('hits').innerHTML='';go(p.id)}
 
 let hits=[],wait,seek=0;
@@ -245,7 +253,7 @@ $('places').addEventListener('click',e=>{const b=e.target.closest('button');if(!
 $('hours').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.t)});
 $('hours').addEventListener('mouseover',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.t)});
 $('week').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;jump(+b.dataset.t)});
-$('back').addEventListener('click',()=>{const b=$('hours').querySelector('button');if(b)jump(+b.dataset.t)});
+$('back').addEventListener('click',()=>{if(nowT!==null)jump(nowT)});
 $('reload').addEventListener('click',()=>load(true));
 $('drop').addEventListener('click',()=>{delete S.data[S.cur];S.places=S.places.filter(p=>p.id!==S.cur);S.cur=S.places[0]?.id??null;S.cur?go(S.cur):(save(),draw())});
 // Über eine Webadresse geöffnet: alle 10 Minuten nach einer neuen App-Version sehen und sie übernehmen.
